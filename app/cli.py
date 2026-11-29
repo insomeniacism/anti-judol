@@ -13,6 +13,7 @@ from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn
 from rich.table import Table
 
 from app.config import get_settings
+from app.dashboard import build_dashboard_data
 from app.db import CandidateInput, Database
 from app.harvester import harvest_once, run_certstream
 from app.isp_checker import check_isp_accessibility, check_isp_canary
@@ -268,6 +269,49 @@ def export(
 
     extra = " dan ditandai SUBMITTED" if mark_submitted else ""
     console.print(f"[green]Berhasil mengekspor {written} URL ke {target_path}{extra}.[/green]")
+
+
+@app.command("build-dashboard")
+def build_dashboard(
+    output_dir: Path = typer.Option(
+        Path("dashboard"),
+        "--output-dir",
+        "-o",
+        help="Directory where data.enc.json will be written",
+    ),
+    passphrase: Optional[str] = typer.Option(
+        None,
+        "--passphrase",
+        "-p",
+        help="Passphrase for AES-256-GCM encryption (defaults to DASHBOARD_PASSPHRASE env)",
+    ),
+    max_items: int = typer.Option(
+        2000,
+        help="Max VERIFIED_ILLEGAL/SUBMITTED rows to include in the threat table",
+    ),
+) -> None:
+    """Build AES-256-GCM encrypted analyst data for the private GitHub Pages dashboard."""
+    settings = get_settings()
+    secret = (passphrase or settings.dashboard_passphrase or "").strip()
+    if len(secret) < 6:
+        console.print(
+            "[red]Passphrase belum diatur atau kurang dari 6 karakter.[/red] "
+            "Set `DASHBOARD_PASSPHRASE` di `.env` / GitHub Secrets atau gunakan `--passphrase`."
+        )
+        raise typer.Exit(code=1)
+
+    db = Database(settings.database_url)
+    out_path, meta = build_dashboard_data(
+        db,
+        output_dir=output_dir,
+        passphrase=secret,
+        max_items=max_items,
+    )
+    size_kb = meta["bytes"] / 1024
+    console.print(
+        f"[green]Dashboard data terenkripsi selesai:[/green] {out_path} "
+        f"({size_kb:.1f} KB · {meta['total']} total · {meta['threats_exported']} ancaman)"
+    )
 
 
 @app.command()

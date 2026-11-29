@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Anti-Judol Intel · Private Analyst Dashboard</title>
+  <link rel="stylesheet" href="style.css" />
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <!-- Lock Screen -->
+  <div id="lock-screen" class="lock-overlay">
+    <div class="lock-card">
+      <div class="lock-badge">AES-256-GCM · PRIVATE INTEL</div>
+      <h1>Anti-Judol Analyst</h1>
+      <p class="muted">Masukkan passphrase untuk mendekripsi data intelijen secara lokal di browser.</p>
+      <form id="unlock-form" autocomplete="off">
+        <input
+          id="passphrase-input"
+          type="password"
+          placeholder="Passphrase rahasia..."
+          required
+          autofocus
+        />
+        <label class="remember-row">
+          <input id="remember-session" type="checkbox" checked />
+          <span>Ingat selama tab/sesi ini</span>
+        </label>
+        <button id="unlock-btn" type="submit" class="btn-primary">Buka Dashboard</button>
+        <div id="unlock-error" class="error-msg" hidden></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Main Analyst Dashboard -->
+  <div id="app" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot-live"></span>
+        <div>
+          <h1>Anti-Judol Threat Intelligence</h1>
+          <div class="sub" id="meta-updated">Memuat...</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-export-txt" class="btn-ghost" title="Unduh URL terfilter (.txt)">Export TXT</button>
+        <button id="btn-export-csv" class="btn-ghost" title="Unduh data terfilter (.csv)">Export CSV</button>
+        <button id="btn-lock" class="btn-danger" title="Kunci & hapus sesi">Kunci</button>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- KPI Row -->
+      <section class="kpi-grid" id="kpi-grid"></section>
+
+      <!-- Charts Grid -->
+      <section class="charts-grid">
+        <div class="card span-2">
+          <div class="card-head">
+            <h2>Tren Harian: Panen vs Terverifikasi Ilegal</h2>
+            <span class="tag">WIB (UTC+7)</span>
+          </div>
+          <div class="chart-wrap tall"><canvas id="chart-trend"></canvas></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Funnel Status Verifikasi</h2>
+            <span class="tag" id="tag-yield">-</span>
+          </div>
+          <div class="chart-wrap"><canvas id="chart-status"></canvas></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Status Blokir ISP Indonesia</h2>
+            <span class="tag">TrustPositif / Komdigi</span>
+          </div>
+          <div class="chart-wrap"><canvas id="chart-isp"></canvas></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Efektivitas Sumber OSINT</h2>
+            <span class="tag">Total vs Ilegal</span>
+          </div>
+          <div class="chart-wrap"><canvas id="chart-source"></canvas></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Distribusi Engine Klasifikasi</h2>
+            <span class="tag">Prefilter vs LLM</span>
+          </div>
+          <div class="chart-wrap"><canvas id="chart-engine"></canvas></div>
+        </div>
+
+        <div class="card span-2">
+          <div class="card-head">
+            <h2>Top Hosting &amp; TLD Situs Ilegal</h2>
+            <span class="tag">Top 10 Pola Domain</span>
+          </div>
+          <div class="chart-wrap"><canvas id="chart-tld"></canvas></div>
+        </div>
+      </section>
+
+      <!-- Interactive Threat Table -->
+      <section class="card table-card">
+        <div class="table-toolbar">
+          <div>
+            <h2>Daftar Ancaman Terverifikasi</h2>
+            <span class="muted" id="table-count">0 situs</span>
+          </div>
+          <div class="filters">
+            <input id="search-input" type="search" placeholder="Cari domain, judul, alasan..." />
+            <select id="filter-category">
+              <option value="ALL">Semua Kategori</option>
+              <option value="JUDOL">JUDOL</option>
+              <option value="SCAM_PHISHING">SCAM_PHISHING</option>
+              <option value="PINJOL_ILEGAL">PINJOL_ILEGAL</option>
+            </select>
+            <select id="filter-isp">
+              <option value="ALL">Semua ISP ID</option>
+              <option value="OK">Tembus ISP ID</option>
+              <option value="BLOCKED">Diblokir ISP</option>
+              <option value="UNCHECKED">Belum Cek ISP</option>
+            </select>
+            <select id="filter-status">
+              <option value="ALL">Semua Status</option>
+              <option value="VERIFIED_ILLEGAL">VERIFIED_ILLEGAL</option>
+              <option value="SUBMITTED">SUBMITTED</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Domain &amp; Judul</th>
+                <th>Kategori</th>
+                <th>Conf</th>
+                <th>ISP ID</th>
+                <th>Sumber</th>
+                <th>Waktu (WIB)</th>
+                <th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="threat-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="pagination">
+          <button id="prev-page" class="btn-ghost">← Sebelumnya</button>
+          <span id="page-info" class="muted">Hal 1 / 1</span>
+          <button id="next-page" class="btn-ghost">Berikutnya →</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+</body>
+</html>

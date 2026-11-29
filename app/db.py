@@ -290,3 +290,152 @@ class Database:
             "by_category": by_category,
             "isp_summary": isp_summary,
         }
+
+    def get_dashboard_data(self, max_items: int = 2000) -> dict[str, Any]:
+        """Fetch aggregated analyst metrics and recent illegal threats in one DB connection."""
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT status, COUNT(*) AS cnt
+                    FROM candidates
+                    GROUP BY status
+                    ORDER BY cnt DESC
+                    """
+                )
+                by_status = {row["status"]: int(row["cnt"]) for row in cur.fetchall()}
+
+                cur.execute(
+                    """
+                    SELECT COALESCE(category, 'UNKNOWN') AS cat, COUNT(*) AS cnt
+                    FROM candidates
+                    WHERE status IN ('VERIFIED_ILLEGAL', 'SUBMITTED')
+                    GROUP BY cat
+                    ORDER BY cnt DESC
+                    """
+                )
+                by_category = {row["cat"]: int(row["cnt"]) for row in cur.fetchall()}
+
+                cur.execute(
+                    """
+                    SELECT
+                        COUNT(*) FILTER (WHERE status IN ('VERIFIED_ILLEGAL', 'SUBMITTED') AND id_isp_accessible IS TRUE) AS isp_ok,
+                        COUNT(*) FILTER (WHERE status IN ('VERIFIED_ILLEGAL', 'SUBMITTED') AND id_isp_accessible IS FALSE) AS isp_blocked,
+                        COUNT(*) FILTER (WHERE status IN ('VERIFIED_ILLEGAL', 'SUBMITTED') AND id_isp_accessible IS NULL) AS isp_unchecked
+                    FROM candidates
+                    """
+                )
+                isp_summary = {k: int(v or 0) for k, v in dict(cur.fetchone() or {}).items()}
+
+                cur.execute(
+                    """
+                    SELECT
+                        TO_CHAR(created_at AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD') AS day,
+                        COUNT(*) AS total,
+                        COUNT(*) FILTER (WHERE status IN ('VERIFIED_ILLEGAL', 'SUBMITTED')) AS illegal,
+                        COUNT(*) FILTER (WHERE status = 'SAFE') AS safe,
+                        COUNT(*) FILTER (WHERE status IN ('DEAD', 'PARKED')) AS dead
+                    FROM candidates
+                    GROUP BY day
+                    ORDER BY day ASC
+                    """
+                )
+                daily_trend = [
+                    {
+                        "day": row["day"],
+                        "total": int(row["total"]),
+                        "illegal": int(row["illegal"]),
+                        "safe": int(row["safe"]),
+                        "dead": int(row["dead"]),
+                    }
+                    for row in cur.fetchall()
+                ]
+
+                cur.execute(
+                    """
+                    SELECT
+                        source,
+                        COUNT(*) AS total,
+                        COUNT(*) FILTER (WHERE status IN ('VERIFIED_ILLEGAL', 'SUBMITTED')) AS illegal,
+                        COUNT(*) FILTER (WHERE status = 'SAFE') AS safe,
+                        COUNT(*) FILTER (WHERE status IN ('DEAD', 'PARKED')) AS dead,
+                        COUNT(*) FILTER (WHERE status = 'PENDING') AS pending
+                    FROM candidates
+                    GROUP BY source
+                    ORDER BY total DESC
+                    """
+                )
+                by_source = [
+                    {
+                        "source": row["source"],
+                        "total": int(row["total"]),
+                        "illegal": int(row["illegal"]),
+                        "safe": int(row["safe"]),
+                        "dead": int(row["dead"]),
+                        "pending": int(row["pending"]),
+                    }
+                    for row in cur.fetchall()
+                ]
+
+                cur.execute(
+                    """
+                    SELECT
+                        COALESCE((regexp_match(ai_reason, '^\\[([a-zA-Z0-9_-]+)\\]'))[1], 'other') AS engine,
+                        COUNT(*) AS cnt
+                    FROM candidates
+                    WHERE status IN ('VERIFIED_ILLEGAL', 'SUBMITTED', 'SAFE', 'LOW_CONFIDENCE')
+                    GROUP BY engine
+                    ORDER BY cnt DESC
+                    """
+                )
+                by_engine = {row["engine"]: int(row["cnt"]) for row in cur.fetchall()}
+
+                cur.execute(
+                    """
+                    SELECT domain
+                    FROM candidates
+                    WHERE status IN ('VERIFIED_ILLEGAL', 'SUBMITTED')
+                    """
+                )
+                illegal_domains = [str(row["domain"]) for row in cur.fetchall()]
+
+                cur.execute(
+                    """
+                    SELECT original_url, domain, category, confidence, status,
+                           id_isp_accessible, source, page_title, ai_reason,
+                           TO_CHAR(created_at AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD HH24:MI') AS created_wib
+                    FROM candidates
+                    WHERE status IN ('VERIFIED_ILLEGAL', 'SUBMITTED')
+                    ORDER BY id_isp_accessible DESC NULLS LAST,
+                             confidence DESC NULLS LAST,
+                             created_at DESC
+                    LIMIT %s
+                    """,
+                    (max_items,),
+                )
+                threats = [
+                    {
+                        "u": row["original_url"],
+                        "d": row["domain"],
+                        "c": row["category"] or "JUDOL",
+                        "f": round(float(row["confidence"]), 2) if row["confidence"] is not None else 0.0,
+                        "s": row["status"],
+                        "i": row["id_isp_accessible"],
+                        "src": row["source"],
+                        "t": (row["page_title"] or "")[:120],
+                        "r": (row["ai_reason"] or "")[:160],
+                        "at": row["created_wib"] or "",
+                    }
+                    for row in cur.fetchall()
+                ]
+
+        return {
+            "by_status": by_status,
+            "by_category": by_category,
+            "isp_summary": isp_summary,
+            "daily_trend": daily_trend,
+            "by_source": by_source,
+            "by_engine": by_engine,
+            "illegal_domains": illegal_domains,
+            "threats": threats,
+        }

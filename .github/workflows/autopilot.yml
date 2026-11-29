@@ -17,6 +17,8 @@ on:
 
 permissions:
   contents: read
+  pages: write
+  id-token: write
 
 concurrency:
   group: anti-judol-autopilot
@@ -26,6 +28,8 @@ jobs:
   harvest-and-verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      deploy_pages: ${{ steps.build-dashboard.outputs.built }}
 
     steps:
       - name: Checkout repository
@@ -85,3 +89,35 @@ jobs:
           VERIFY_BATCH_SIZE: "30"
           VERIFY_CONCURRENCY: "4"
         run: uv run anti-judol verify --loops ${{ github.event.inputs.verify_loops || '8' }}
+
+      - name: Build encrypted analyst dashboard
+        id: build-dashboard
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DASHBOARD_PASSPHRASE: ${{ secrets.DASHBOARD_PASSPHRASE }}
+        run: |
+          if [ -n "$DASHBOARD_PASSPHRASE" ]; then
+            uv run anti-judol build-dashboard --output-dir dashboard
+            echo "built=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "DASHBOARD_PASSPHRASE not set; skipping private dashboard build."
+            echo "built=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload GitHub Pages artifact
+        if: steps.build-dashboard.outputs.built == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dashboard
+
+  deploy-dashboard:
+    needs: harvest-and-verify
+    if: needs.harvest-and-verify.outputs.deploy_pages == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy private dashboard to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

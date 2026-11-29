@@ -13,6 +13,11 @@ build/
 .env
 .env.local
 
+# Generated dashboard data & exports
+dashboard/data.enc.json
+dashboard/data.json
+export_judol.*
+
 # IDE & OS
 .vscode/
 .idea/

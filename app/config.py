@@ -69,6 +69,12 @@ class Settings(BaseSettings):
         description="Optional URLScan.io API key for higher rate limits",
     )
 
+    # Private encrypted analyst dashboard (GitHub Pages)
+    dashboard_passphrase: str = Field(
+        default="",
+        description="Passphrase to encrypt dashboard/data.enc.json with AES-256-GCM",
+    )
+
     # Worker & Pipeline tuning
     worker_id: str = Field(default="local-pc")
     verify_batch_size: int = Field(default=30, ge=1, le=500)

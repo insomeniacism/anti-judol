@@ -15,6 +15,7 @@ from app.classifier import (
     keyword_prefilter,
 )
 from app.config import Settings
+from app.dashboard import decrypt_payload, encrypt_payload, extract_tld
 from app.submitter import write_export_file
 from app.verifier import detect_parked_or_dead, extract_page_content
 
@@ -346,3 +347,22 @@ def test_write_export_file_txt_and_csv(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError):
         write_export_file(rows, tmp_path / "out.json", fmt="json")
+
+
+def test_dashboard_encrypt_decrypt_roundtrip_and_wrong_key() -> None:
+    payload = {"total": 42, "threats": [{"d": "slot88.pages.dev", "c": "JUDOL"}]}
+    env = encrypt_payload(payload, "rahasia-super-kuat")
+    assert env["alg"] == "AES-256-GCM"
+    assert decrypt_payload(env, "rahasia-super-kuat") == payload
+
+    with pytest.raises(Exception):
+        decrypt_payload(env, "passphrase-salah")
+
+    with pytest.raises(ValueError):
+        encrypt_payload(payload, "123")
+
+
+def test_extract_tld_handles_paas_and_country_suffixes() -> None:
+    assert extract_tld("abc-slot.pages.dev") == ".pages.dev"
+    assert extract_tld("promo.toko.co.id") == ".co.id"
+    assert extract_tld("slotgacor88.com") == ".com"
