@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 from typing import Optional
 
 import typer
 from rich.console import Console
+from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
 from rich.table import Table
 
 from app.config import get_settings
 from app.db import CandidateInput, Database
 from app.harvester import harvest_once, run_certstream
-from app.isp_checker import check_isp_accessibility
-from app.submitter import run_submitter
+from app.isp_checker import check_isp_accessibility, check_isp_canary
+from app.submitter import export_candidates, run_submitter
 from app.url_utils import InvalidURLError, domain_to_url, validate_and_normalize
 from app.classifier import AIClassifier
 from app.verifier import verify_batch
@@ -145,13 +147,55 @@ def check_isp(
     limit: int = typer.Option(100, help="Max VERIFIED_ILLEGAL candidates to check"),
     recheck: bool = typer.Option(False, help="Re-check already checked candidates"),
     concurrency: int = typer.Option(10, help="Concurrent checks"),
+    skip_canary: bool = typer.Option(
+        False,
+        "--skip-canary",
+        help="Skip canary check against a known Komdigi-blocked domain",
+    ),
 ) -> None:
     """Check which verified sites are still unblocked by Indonesian ISPs (run in Indonesia)."""
     db = _get_db()
+
+    if not skip_canary:
+        filter_active, detail = asyncio.run(check_isp_canary())
+        if filter_active:
+            console.print(f"[green]Canary ISP OK:[/green] {detail}")
+        else:
+            console.print(
+                f"[bold yellow]PERINGATAN:[/bold yellow] {detail}\n"
+                "[yellow]Matikan VPN / DoH / DNS publik (1.1.1.1 / 8.8.8.8) agar hasil cek ISP akurat.[/yellow]"
+            )
+
     console.print(f"[cyan]Mengecek aksesibilitas ISP Indonesia (limit={limit})...[/cyan]")
-    stats = asyncio.run(
-        check_isp_accessibility(db, limit=limit, recheck=recheck, concurrency=concurrency)
-    )
+
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        TaskProgressColumn(),
+        TextColumn("{task.fields[summary]}"),
+        console=console,
+    ) as progress:
+        task_id = progress.add_task("Cek ISP ID", total=None, summary="")
+
+        def _on_progress(st: dict[str, int]) -> None:
+            progress.update(
+                task_id,
+                total=st["checked"],
+                completed=st["done"],
+                summary=f"[green]Tembus: {st['accessible']}[/green] | [red]Diblokir: {st['blocked']}[/red]",
+            )
+
+        stats = asyncio.run(
+            check_isp_accessibility(
+                db,
+                limit=limit,
+                recheck=recheck,
+                concurrency=concurrency,
+                on_progress=_on_progress,
+            )
+        )
+
     console.print("[green]Hasil cek ISP ID:[/green]", stats)
 
 
@@ -167,6 +211,63 @@ def submit(
     """Interactive rapid-fire CLI: auto-copy best links & mark SUBMITTED on Enter."""
     db = _get_db()
     run_submitter(db, limit=limit, only_isp_accessible=only_isp_ok)
+
+
+@app.command()
+def export(
+    output: Optional[Path] = typer.Option(
+        None,
+        "--output",
+        "-o",
+        help="Output file path (default: export_judol.<fmt>)",
+    ),
+    fmt: str = typer.Option(
+        "txt",
+        "--format",
+        "-f",
+        help="Export format: txt (1 URL/line) or csv",
+    ),
+    limit: int = typer.Option(500, help="Max candidates to export"),
+    only_isp_ok: bool = typer.Option(
+        False,
+        "--only-isp-ok",
+        help="Only export links confirmed accessible from Indonesian ISP",
+    ),
+    category: Optional[str] = typer.Option(
+        None,
+        "--category",
+        "-c",
+        help="Filter by category (e.g. JUDOL, PINJOL_ILEGAL, SCAM_PHISHING)",
+    ),
+    mark_submitted: bool = typer.Option(
+        False,
+        "--mark-submitted",
+        help="Mark exported candidates as SUBMITTED in the database",
+    ),
+) -> None:
+    """Bulk-export VERIFIED_ILLEGAL candidates to TXT or CSV."""
+    fmt_clean = fmt.strip().lower()
+    if fmt_clean not in ("txt", "csv"):
+        console.print("[red]Format tidak valid. Gunakan 'txt' atau 'csv'.[/red]")
+        raise typer.Exit(code=1)
+
+    target_path = output or Path(f"export_judol.{fmt_clean}")
+    db = _get_db()
+    written = export_candidates(
+        db,
+        output_path=target_path,
+        fmt=fmt_clean,
+        limit=limit,
+        only_isp_accessible=only_isp_ok,
+        category=category,
+        mark_submitted=mark_submitted,
+    )
+    if written == 0:
+        console.print("[yellow]Tidak ada kandidat VERIFIED_ILLEGAL yang cocok untuk diekspor.[/yellow]")
+        return
+
+    extra = " dan ditandai SUBMITTED" if mark_submitted else ""
+    console.print(f"[green]Berhasil mengekspor {written} URL ke {target_path}{extra}.[/green]")
 
 
 @app.command()

@@ -195,15 +195,23 @@ class Database:
         self,
         limit: int = 50,
         only_isp_accessible: bool = False,
+        category: str | None = None,
     ) -> list[dict[str, Any]]:
         """Fetch best VERIFIED_ILLEGAL candidates prioritized for solo submission."""
-        isp_filter = "AND id_isp_accessible IS TRUE" if only_isp_accessible else ""
+        filters = ["status = 'VERIFIED_ILLEGAL'"]
+        params: list[Any] = []
+        if only_isp_accessible:
+            filters.append("id_isp_accessible IS TRUE")
+        if category:
+            filters.append("category = %s")
+            params.append(category.upper())
+        params.append(limit)
+        where_clause = " AND ".join(filters)
         query = f"""
             SELECT id, original_url, normalized_url, domain, category, confidence,
                    page_title, ai_reason, id_isp_accessible, id_isp_note, source, created_at
             FROM candidates
-            WHERE status = 'VERIFIED_ILLEGAL'
-              {isp_filter}
+            WHERE {where_clause}
             ORDER BY id_isp_accessible DESC NULLS LAST,
                      confidence DESC NULLS LAST,
                      created_at DESC
@@ -211,27 +219,35 @@ class Database:
         """
         with self._connect() as conn:
             with conn.cursor() as cur:
-                cur.execute(query, (limit,))
+                cur.execute(query, tuple(params))
                 return list(cur.fetchall())
 
     def mark_status(self, candidate_id: int, status: str) -> None:
         """Update candidate status (e.g. SUBMITTED, SKIPPED, FALSE_POSITIVE)."""
+        self.mark_status_bulk([candidate_id], status)
+
+    def mark_status_bulk(self, candidate_ids: list[int], status: str) -> int:
+        """Update status for multiple candidate IDs in a single transaction."""
+        if not candidate_ids:
+            return 0
         if status == "SUBMITTED":
             query = """
                 UPDATE candidates
                 SET status = %s, submitted_at = NOW()
-                WHERE id = %s
+                WHERE id = ANY(%s)
             """
         else:
             query = """
                 UPDATE candidates
                 SET status = %s
-                WHERE id = %s
+                WHERE id = ANY(%s)
             """
         with self._connect() as conn:
             with conn.cursor() as cur:
-                cur.execute(query, (status, candidate_id))
+                cur.execute(query, (status, candidate_ids))
+                updated = cur.rowcount or 0
             conn.commit()
+        return updated
 
     def get_stats(self) -> dict[str, Any]:
         """Return summary counts for dashboard / status command."""

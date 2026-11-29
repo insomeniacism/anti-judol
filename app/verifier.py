@@ -47,14 +47,58 @@ PARKED_SIGNATURES = (
     "welcome to nginx!",
 )
 
+DEAD_HTTP_STATUSES = frozenset({
+    404,
+    410,
+    451,
+    500,
+    502,
+    503,
+    504,
+    520,
+    521,
+    522,
+    523,
+    524,
+    525,
+    526,
+    530,
+})
+
 DEAD_TITLE_SIGNATURES = (
     "404 not found",
     "403 forbidden",
     "502 bad gateway",
     "503 service unavailable",
+    "web server is down",
+    "origin is unreachable",
+    "connection timed out",
+    "a timeout occurred",
+    "ssl handshake failed",
+    "invalid ssl certificate",
     "error 1016",
     "error 1001",
+    "error 520",
+    "error 521",
+    "error 522",
+    "error 523",
+    "error 524",
+    "error 525",
+    "error 526",
     "site can't be reached",
+)
+
+# High-precision Indonesian ISP / TrustPositif block-page signatures (safe for local verify)
+ISP_BLOCK_PAGE_SIGNATURES = (
+    "block.uzone.id",
+    "mercusuar.uzone.id",
+    "internetpositif.uzone.id",
+    "positif.telkomsel",
+    "lamanlabuh.aduankonten.id",
+    "trustpositif.kominfo",
+    "trustpositif.komdigi",
+    "situs yang anda tuju diblokir",
+    "situs ini diblokir",
 )
 
 _WHITESPACE_RE = re.compile(r"\s+")
@@ -107,11 +151,15 @@ def detect_parked_or_dead(
     combined = f"{final_url} {title} {meta_description} {body_snippet}".lower()
     title_lower = title.lower()
 
+    for sig in ISP_BLOCK_PAGE_SIGNATURES:
+        if sig in combined:
+            return "DEAD", f"Blocked by Indonesian ISP / TrustPositif ('{sig}')"
+
     for sig in PARKED_SIGNATURES:
         if sig in combined:
             return "PARKED", f"Matched parked/suspended signature: '{sig}'"
 
-    if http_status in (404, 410, 500, 502, 503, 504):
+    if http_status in DEAD_HTTP_STATUSES:
         return "DEAD", f"HTTP error status {http_status}"
 
     for sig in DEAD_TITLE_SIGNATURES:

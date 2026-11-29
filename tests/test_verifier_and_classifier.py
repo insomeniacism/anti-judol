@@ -1,5 +1,6 @@
 """Unit tests for HTML extraction, parked/dead detection, and AI JSON parsing."""
 
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -14,6 +15,7 @@ from app.classifier import (
     keyword_prefilter,
 )
 from app.config import Settings
+from app.submitter import write_export_file
 from app.verifier import detect_parked_or_dead, extract_page_content
 
 
@@ -271,3 +273,76 @@ async def test_router_survives_malformed_provider_response() -> None:
     )
     res = await clf.classify(**SNAP)
     assert res.provider == "cerebras"
+
+
+def test_detect_cloudflare_521_as_dead() -> None:
+    status, reason = detect_parked_or_dead(
+        521,
+        "https://psg777login.com",
+        "psg777login.com | 521: Web server is down",
+        "",
+        "Web server is down. The origin web server refused the connection.",
+    )
+    assert status == "DEAD"
+    assert reason is not None
+
+
+def test_detect_isp_block_page_as_dead_without_false_positive_on_news() -> None:
+    status, reason = detect_parked_or_dead(
+        200,
+        "https://mercusuar.uzone.id/blocked",
+        "Internet Positif",
+        "",
+        "Situs yang anda tuju diblokir oleh pemerintah.",
+    )
+    assert status == "DEAD"
+    assert reason is not None and "TrustPositif" in reason
+
+    news_status, _ = detect_parked_or_dead(
+        200,
+        "https://news.example/komdigi-blokir-judol",
+        "Komdigi Berantas Situs Judi Online",
+        "Berita terbaru tentang upaya Komdigi",
+        "Kementerian Komdigi terus memblokir ribuan situs judi online di Indonesia.",
+    )
+    assert news_status is None
+
+
+def test_write_export_file_txt_and_csv(tmp_path: Path) -> None:
+    rows = [
+        {
+            "id": 1,
+            "original_url": "https://slot1.example",
+            "domain": "slot1.example",
+            "category": "JUDOL",
+            "confidence": 0.99,
+            "id_isp_accessible": True,
+            "page_title": "Slot Gacor",
+            "ai_reason": "prefilter",
+            "source": "urlscan",
+        },
+        {
+            "id": 2,
+            "original_url": "https://togel2.example",
+            "domain": "togel2.example",
+            "category": "JUDOL",
+            "confidence": 0.95,
+            "id_isp_accessible": True,
+            "page_title": "Togel 4D",
+            "ai_reason": "groq",
+            "source": "urlscan",
+        },
+    ]
+
+    txt_path = tmp_path / "out.txt"
+    assert write_export_file(rows, txt_path, fmt="txt") == 2
+    assert txt_path.read_text(encoding="utf-8") == "https://slot1.example\nhttps://togel2.example\n"
+
+    csv_path = tmp_path / "out.csv"
+    assert write_export_file(rows, csv_path, fmt="csv") == 2
+    csv_text = csv_path.read_text(encoding="utf-8")
+    assert "original_url,domain,category" in csv_text
+    assert "https://slot1.example,slot1.example,JUDOL" in csv_text
+
+    with pytest.raises(ValueError):
+        write_export_file(rows, tmp_path / "out.json", fmt="json")
