@@ -314,8 +314,9 @@
       const resp = await fetch("data.enc.json?t=" + Date.now(), { cache: "no-store" });
       if (!resp.ok) throw new Error("File data.enc.json tidak ditemukan. Jalankan build-dashboard dulu.");
       const env = await resp.json();
-      const decrypted = await decryptEnvelope(env, passphrase);
-      if (remember) sessionStorage.setItem(SESSION_KEY, passphrase);
+      const cleaned = passphrase.trim();
+      const decrypted = await decryptEnvelope(env, cleaned);
+      if (remember) sessionStorage.setItem(SESSION_KEY, cleaned);
       renderAll(decrypted);
     } catch (err) {
       sessionStorage.removeItem(SESSION_KEY);
